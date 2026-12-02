@@ -568,17 +568,34 @@ main {
 .pick-lines {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 8px;
   padding-top: 8px;
   border-top: 1px dashed rgba(244, 242, 232, 0.1);
 }
 
+/* Pick-tekst bovenaan over de volle breedte, details eronder. */
 .pick-line {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 3px;
   font-size: 12.5px;
   color: rgba(244, 242, 232, 0.8);
+}
+
+.pick-text {
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.pick-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pick-meta .odds {
+  white-space: nowrap;
 }
 
 .pick-line .market {
@@ -834,4 +851,54 @@ footer {
 
 #open-app:hover {
   background: rgba(232, 178, 61, 0.14);
+}
+
+/* --- Parlaytags ---------------------------------------------------------------
+   Elke open combi krijgt automatisch een letter + kleur met de voortgang
+   ("A 1/3", zie assignParlayTags() in panel.js). Hover licht alle legs van
+   dezelfde parlay op en dimt de rest. */
+
+.parlay-tag {
+  flex-shrink: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--parlay);
+  border: 1px solid var(--parlay);
+  border-radius: 5px;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+
+.bet-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.bet-kind .parlay-tag {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.bet-card.in-parlay {
+  border-left: 3px solid var(--parlay);
+}
+
+#list.parlay-hl .pick-line,
+#list.parlay-hl .bet-card {
+  transition: opacity 0.12s ease;
+}
+
+#list.parlay-hl .pick-line:not(.is-parlay-hl),
+#list.parlay-hl .bet-card:not(.is-parlay-hl) {
+  opacity: 0.35;
+}
+
+.pick-line.is-parlay-hl {
+  color: var(--chalk);
+}
+
+.bet-card.is-parlay-hl {
+  border-color: var(--parlay);
 }

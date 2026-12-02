@@ -324,6 +324,84 @@ function renderMatch(m) {
   return card;
 }
 
+// --- Parlaytags --------------------------------------------------------------
+// Elke open combi krijgt automatisch een letter + kleur ("A 1/3"), zodat je op
+// de favorietentab ziet welke picks bij dezelfde parlay horen en hoeveel legs
+// al binnen zijn. De toewijzing blijft aan de bet hangen (localStorage) zolang
+// hij open staat; een nieuwe combi krijgt de eerste letter die vrij is.
+
+const PARLAY_COLORS = ['#5cc8ff', '#ff7a59', '#b48cff', '#4fd1a5', '#ff6fb5', '#c3e65a', '#ffd166', '#3fd0d4', '#f4a6ff', '#9db4ff'];
+const PARLAY_KEY = 'bettracker-sidepanel-parlay-tags';
+let parlayIndex = new Map(); // betId -> volgnummer (0 = A)
+try {
+  parlayIndex = new Map(Object.entries(JSON.parse(localStorage.getItem(PARLAY_KEY) || '{}')).map(([id, i]) => [id, Number(i)]));
+} catch {
+  // Onthouden is een gemak, geen vereiste.
+}
+// legId -> { letter, color, bet } voor alle legs van open combi's.
+let parlayByLeg = new Map();
+
+function assignParlayTags(bets) {
+  const combis = bets
+    .filter((b) => (b.legs || []).length > 1)
+    .sort((a, b) => new Date(a.placedAt || 0) - new Date(b.placedAt || 0) || String(a.id).localeCompare(String(b.id)));
+  const openIds = new Set(combis.map((b) => String(b.id)));
+  for (const id of [...parlayIndex.keys()]) if (!openIds.has(id)) parlayIndex.delete(id);
+  for (const bet of combis) {
+    const id = String(bet.id);
+    if (parlayIndex.has(id)) continue;
+    const used = new Set(parlayIndex.values());
+    let index = 0;
+    while (used.has(index)) index++;
+    parlayIndex.set(id, index);
+  }
+  try {
+    localStorage.setItem(PARLAY_KEY, JSON.stringify(Object.fromEntries(parlayIndex)));
+  } catch {
+    // Zie hierboven.
+  }
+  parlayByLeg = new Map();
+  for (const bet of combis) {
+    const index = parlayIndex.get(String(bet.id));
+    const parlay = { letter: String.fromCharCode(65 + (index % 26)), color: PARLAY_COLORS[index % PARLAY_COLORS.length], bet };
+    for (const leg of bet.legs) parlayByLeg.set(leg.id, parlay);
+  }
+}
+
+function parlayOf(pick) {
+  return parlayByLeg.get(pick.legId ?? pick.id) || null;
+}
+
+// Gewonnen en void tellen als "binnen", net als de voortgangsbalk op de bets-tab.
+function parlayProgress(bet) {
+  const legs = bet.legs || [];
+  return { done: legs.filter((l) => l.status === 'won' || l.status === 'void').length, total: legs.length };
+}
+
+function parlayTag(parlay) {
+  const { done, total } = parlayProgress(parlay.bet);
+  const tag = el('span', 'parlay-tag', `${parlay.letter} ${done}/${total}`);
+  tag.style.setProperty('--parlay', parlay.color);
+  tag.title = `Combi ${parlay.letter} · ${done} van ${total} legs binnen · ${parlay.bet.bookmaker || '—'} · ${money(parlay.bet.stake)} @ ${Number(parlay.bet.odds).toFixed(2)}`;
+  return tag;
+}
+
+// Hover over een pick of combi licht alle legs van die parlay op.
+function highlightParlays(ids) {
+  listEl.classList.toggle('parlay-hl', ids.length > 0);
+  for (const node of listEl.querySelectorAll('[data-parlays]')) {
+    const mine = node.dataset.parlays.split(' ');
+    node.classList.toggle('is-parlay-hl', ids.some((id) => mine.includes(id)));
+  }
+}
+
+function markParlays(node, parlays) {
+  const ids = parlays.map((p) => String(p.bet.id));
+  node.dataset.parlays = ids.join(' ');
+  node.addEventListener('mouseenter', () => highlightParlays(ids));
+  node.addEventListener('mouseleave', () => highlightParlays([]));
+}
+
 // Dezelfde pick uit meerdere bets één keer, met "3×" ervoor (zelfde regel
 // als groupSamePicks in src/markets.js). Bet builders blijven los.
 function groupSamePicks(picks) {
@@ -351,16 +429,26 @@ function pickLines(picks, match) {
   const lines = el('div', 'pick-lines');
   for (const same of groupSamePicks(picks)) {
     const p = same[0];
+    // Twee regels: de pick-tekst over de volle breedte (lange bet builders
+    // lopen zo niet in een smal kolommetje), daaronder tags, markt, aantal en odds.
     const row = el('div', 'pick-line');
-    row.append(el('span', 'market', MARKET_ABBR[p.market] || p.market));
+    const text = el('div', 'pick-text', pickLabel(p, match));
+    const meta = el('div', 'pick-meta');
+    // Eén tag per combi waar deze pick in zit; singles krijgen er geen.
+    const parlays = [...new Map(same.map(parlayOf).filter(Boolean).map((x) => [x.bet.id, x])).values()];
+    if (parlays.length > 0) {
+      for (const parlay of parlays) meta.append(parlayTag(parlay));
+      markParlays(row, parlays);
+    }
+    meta.append(el('span', 'market', MARKET_ABBR[p.market] || p.market));
     if (same.length > 1) {
       const count = el('span', 'pick-count', `${same.length}×`);
       count.title = same.map((s) => s.bookmaker).filter(Boolean).join(', ');
-      row.append(count);
+      meta.append(count);
     }
-    row.append(document.createTextNode(pickLabel(p, match)));
     const odds = oddsRange(same);
-    if (odds) row.append(el('span', 'odds', odds));
+    if (odds) meta.append(el('span', 'odds', odds));
+    row.append(text, meta);
     lines.append(row);
   }
   return lines;
@@ -616,7 +704,16 @@ function renderBet(bet, overlay) {
 
   const legs = bet.legs || [];
   const head = el('div', 'bet-head');
-  head.append(el('span', '', legs.length > 1 ? `Combi · ${legs.length} legs` : 'Single'), el('span', 'badge', bet.bookmaker || '—'));
+  const kind = el('span', 'bet-kind');
+  const parlay = legs.length > 1 ? parlayByLeg.get(legs[0].id) : null;
+  if (parlay) {
+    card.classList.add('in-parlay');
+    card.style.setProperty('--parlay', parlay.color);
+    kind.append(parlayTag(parlay));
+    markParlays(card, [parlay]);
+  }
+  kind.append(document.createTextNode(legs.length > 1 ? `Combi${parlay ? ` ${parlay.letter}` : ''} · ${legs.length} legs` : 'Single'));
+  head.append(kind, el('span', 'badge', bet.bookmaker || '—'));
   card.append(head);
 
   const sorted = legs.slice().sort((a, b) => new Date(legKickoff(a) || 0) - new Date(legKickoff(b) || 0));
@@ -727,6 +824,7 @@ async function load() {
     state.matches = live.matches || [];
     state.upcoming = live.upcoming || [];
     state.bets = Array.isArray(bets) ? bets : [];
+    assignParlayTags(state.bets);
     state.overlay = overlay.matches || {};
     render();
     showError('');
