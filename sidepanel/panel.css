@@ -902,3 +902,123 @@ footer {
 .bet-card.is-parlay-hl {
   border-color: var(--parlay);
 }
+
+/* Verse actie (optie B): de rij van het team licht op, met een pil en de
+   speler eronder, en een aftellijn onderaan de kaart (BANNER_MS in panel.js). */
+.fav-card.has-event {
+  position: relative;
+  overflow: hidden;
+  border-color: rgba(232, 178, 61, 0.6);
+  box-shadow: 0 0 0 3px rgba(232, 178, 61, 0.08);
+}
+
+.fav-card.has-event.is-red {
+  border-color: rgba(225, 75, 75, 0.55);
+  box-shadow: 0 0 0 3px rgba(225, 75, 75, 0.08);
+}
+
+@keyframes event-drain {
+  from {
+    transform: scaleX(var(--from, 1));
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.event-countdown {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--gold);
+  transform-origin: left;
+  animation: event-drain linear forwards;
+}
+
+.fav-card.is-red .event-countdown {
+  background: var(--red);
+}
+
+.fav-card-table-row.is-event {
+  align-items: center;
+  margin: 1px -7px;
+  padding: 6px 7px;
+  border-radius: 8px;
+  background: rgba(232, 178, 61, 0.14);
+}
+
+.fav-card-table-row.is-event.is-red {
+  background: rgba(225, 75, 75, 0.13);
+}
+
+.team-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fav-card-table-row.is-event .team {
+  color: var(--chalk);
+  font-weight: 500;
+}
+
+.event-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--gold-soft);
+}
+
+.fav-card-table-row.is-red .event-line {
+  color: #f08a8d;
+}
+
+.event-line svg {
+  display: block;
+  flex-shrink: 0;
+  width: 11px;
+  height: 11px;
+}
+
+.event-line .red-card {
+  flex-shrink: 0;
+}
+
+.event-line-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.event-pill {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.fav-card-table-row.is-red .event-pill {
+  background: var(--red);
+  color: #fff;
+}
+
+.fav-card-table-row.is-event .score {
+  font-size: 15px;
+  color: var(--gold-soft);
+}
+
+.fav-card-table-row.is-event.is-red .score {
+  color: var(--chalk);
+}

@@ -156,12 +156,14 @@ function badge(m) {
 // --- Acties (doelpunten, rode kaarten) ---------------------------------------
 // De server levert per wedstrijd m.events (zie normalizeEvents() in
 // server/liveScores.js). Hier onthouden we wanneer we elke actie voor het
-// eerst zagen: de nieuwste krijgt 2 minuten een banner, eerdere recente
-// acties een chip. Bij het openen van het paneel tellen alleen acties die
+// eerst zagen: de nieuwste licht 12 seconden de rij van het team op (met
+// aftellijn onderaan de kaart) en wordt daarna een chip, net als eerdere
+// acties van de laatste 2 minuten. Bij het openen van het paneel tellen alleen acties die
 // volgens de wedstrijdminuut nog vers zijn, zodat je niet het hele
 // wedstrijdverloop als "nieuw" ziet.
 
 const EVENT_WINDOW_MS = 2 * 60_000;
+const BANNER_MS = 12_000;
 const EVENT_WINDOW_MINUTES = 2;
 const SEEN_KEY = 'bettracker-sidepanel-seen';
 const SEEN_TTL_MS = 6 * 60 * 60_000;
@@ -195,8 +197,14 @@ function minuteValue(minute) {
   return Number.isFinite(base) ? base + (Number.isFinite(extra) ? extra : 0) : null;
 }
 
-// Geeft de recente acties (nieuwste eerst) en of er deze render een nieuwe bij
-// kwam - dat laatste stuurt het oplichten van de kaart.
+// Wanneer de eerstvolgende banner verloopt; render() plant daarop een extra
+// render, anders blijft hij tot de volgende poll (REFRESH_MS) staan.
+let nextBannerExpiry = Infinity;
+let bannerTimer = null;
+
+// Geeft de banner-actie (of null), de overige recente acties als chips
+// (nieuwste eerst) en of er deze render een nieuwe bij kwam - dat laatste
+// stuurt het oplichten van de kaart.
 function trackEvents(m) {
   const now = Date.now();
   const current = minuteValue(m.minute);
@@ -213,9 +221,13 @@ function trackEvents(m) {
   const recent = (m.events || [])
     .map((event, index) => ({ event, index, at: seenAt.get(`${m.id}|${event.key}`) || 0 }))
     .filter((x) => x.at && now - x.at < EVENT_WINDOW_MS)
-    .sort((a, b) => b.at - a.at || b.index - a.index)
-    .map((x) => x.event);
-  return { recent, fresh };
+    .sort((a, b) => b.at - a.at || b.index - a.index);
+  const showBanner = recent.length > 0 && now - recent[0].at < BANNER_MS;
+  if (showBanner) nextBannerExpiry = Math.min(nextBannerExpiry, recent[0].at + BANNER_MS);
+  const banner = showBanner ? recent[0].event : null;
+  const bannerAt = showBanner ? recent[0].at : 0;
+  const chips = (showBanner ? recent.slice(1) : recent).map((x) => x.event);
+  return { banner, bannerAt, chips, fresh };
 }
 
 const BALL_PATH =
@@ -268,19 +280,36 @@ function eventChips(events) {
 // Laatst getoonde stand per wedstrijd, om een gewijzigde score te laten opveren.
 const lastScores = new Map();
 
-function teamRow(team, score, { redCards = 0, bump = false } = {}) {
-  const row = el('div', 'fav-card-table-row');
+// "Van den Berg (pen.) 67'" - de regel onder de teamnaam bij een verse actie.
+function eventLineText(event) {
+  const suffix = event.type === 'goal' ? (event.ownGoal ? ' (e.d.)' : event.penalty ? ' (pen.)' : '') : '';
+  const minute = event.minute ? ` ${event.minute}'` : '';
+  return `${event.player || (event.type === 'goal' ? 'Doelpunt' : 'Rode kaart')}${suffix}${minute}`;
+}
+
+function teamRow(team, score, { redCards = 0, bump = false, event = null } = {}) {
+  const row = el('div', `fav-card-table-row${event ? ` is-event${event.type === 'red' ? ' is-red' : ''}` : ''}`);
   const name = el('span', 'team', team);
   // Een rode kaart blijft de rest van de wedstrijd als markering staan.
   for (let i = 0; i < redCards; i++) name.append(el('span', 'red-card'));
-  row.append(name, el('span', `score${bump ? ' bump' : ''}`, score));
+  if (event) {
+    const info = el('span', 'team-info');
+    const line = el('span', 'event-line');
+    line.append(eventIcon(event), el('span', 'event-line-text', eventLineText(event)));
+    info.append(name, line);
+    row.append(info, el('span', 'event-pill', event.type === 'red' ? 'Rood' : 'Goal'));
+  } else {
+    row.append(name);
+  }
+  row.append(el('span', `score${bump ? ' bump' : ''}`, score));
   return row;
 }
 
 function renderMatch(m) {
   const done = DONE_STATUSES.has(m.status);
-  const { recent, fresh } = trackEvents(m);
-  const card = el('div', `fav-card${done ? ' is-done' : ''}${fresh ? ' flash' : ''}`);
+  const { banner, bannerAt, chips, fresh } = trackEvents(m);
+  const eventClass = banner ? ` has-event${banner.type === 'red' ? ' is-red' : ''}` : '';
+  const card = el('div', `fav-card${done ? ' is-done' : ''}${fresh ? ' flash' : ''}${eventClass}`);
   card.title = 'Open BetTracker';
   card.addEventListener('click', openApp);
 
@@ -298,10 +327,11 @@ function renderMatch(m) {
   top.append(el('span', 'league', m.league || ''), badge(m), star);
   card.append(top);
 
-  if (recent.length > 0) {
-    card.append(eventBanner(recent[0], m));
-    if (recent.length > 1) card.append(eventChips(recent.slice(1)));
-  }
+  // Verse actie: de rij van dat team licht op. Zonder bekende kant valt hij
+  // terug op de losse banner.
+  const eventSide = banner && (banner.side === 'home' || banner.side === 'away') ? banner.side : null;
+  if (banner && !eventSide) card.append(eventBanner(banner, m));
+  if (chips.length > 0) card.append(eventChips(chips));
 
   const started = m.status !== 'NS';
   const previous = lastScores.get(m.id);
@@ -312,15 +342,27 @@ function renderMatch(m) {
     teamRow(m.home, started ? String(m.homeScore ?? '–') : '', {
       redCards: reds('home'),
       bump: Boolean(previous) && previous.home !== m.homeScore,
+      event: eventSide === 'home' ? banner : null,
     }),
     teamRow(m.away, started ? String(m.awayScore ?? '–') : '', {
       redCards: reds('away'),
       bump: Boolean(previous) && previous.away !== m.awayScore,
+      event: eventSide === 'away' ? banner : null,
     })
   );
   card.append(table);
 
   if (m.picks && m.picks.length > 0) card.append(pickLines(m.picks, m));
+
+  // Aftellijn: loopt vanaf de resterende tijd leeg, zodat hij bij elke
+  // herrender (poll) gewoon doorloopt in plaats van opnieuw te beginnen.
+  if (banner) {
+    const left = Math.max(0, bannerAt + BANNER_MS - Date.now());
+    const countdown = el('span', 'event-countdown');
+    countdown.style.setProperty('--from', String(left / BANNER_MS));
+    countdown.style.animationDuration = `${left}ms`;
+    card.append(countdown);
+  }
   return card;
 }
 
@@ -798,9 +840,12 @@ function render() {
     button.setAttribute('aria-selected', String(active));
   }
   listEl.replaceChildren();
+  nextBannerExpiry = Infinity;
   if (activeTab === 'bets') renderBets(state.bets, state.overlay);
   else renderFavorites(sections);
   saveSeen();
+  clearTimeout(bannerTimer);
+  if (nextBannerExpiry !== Infinity) bannerTimer = setTimeout(render, Math.max(0, nextBannerExpiry - Date.now()) + 50);
 }
 
 function showError(message) {
