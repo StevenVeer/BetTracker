@@ -7,7 +7,7 @@ import { buildReportExport } from './reportGenerator.js';
 import { getLiveScores, getUpcomingMatches, startLiveScoresPoller, findLiveMatchFor, findLiveMatchIdFor, getLiveMatchOverlayById, findLinkCandidates, parseKickoffUtc, FINISHED_STATUSES } from './liveScores.js';
 import { getMatchDetail } from './matchDetail.js';
 import { LEAGUES } from './leagues.js';
-import { extractBetsFromImages, extractBetsFromText } from './screenshotImport.js';
+import { amsterdamDate, extractBetsFromImages, extractBetsFromText } from './screenshotImport.js';
 import { applyEarlyPayout } from './earlyPayout.js';
 import { legPieces, MARKET_LABELS, isCategory } from './marketClassifier.js';
 
@@ -373,8 +373,14 @@ app.post('/api/bets', async (req, res) => {
 // duplicateOf, zodat de client ze standaard uitgevinkt kan tonen.
 async function markDuplicates(extracted) {
   const { rows: existing } = await pool.query(
-    "select id, bookmaker, stake, odds, notes from bets where source = 'manual'"
+    "select id, bookmaker, stake, odds, notes, placed_at from bets where source = 'manual'"
   );
+  // Zelfde inzet en odds komt met de tijd vanzelf vaker voor: liggen de
+  // plaatsingsdata ruim uit elkaar, dan is het een nieuwe bet.
+  const farApart = (bet, row) => {
+    const placed = bet.placedAt ? new Date(bet.placedAt).getTime() : NaN;
+    return Math.abs(placed - new Date(row.placed_at).getTime()) > 7 * 24 * 60 * 60 * 1000;
+  };
   return extracted.map((bet) => {
     const coupon = bet.couponId ? String(bet.couponId).trim() : '';
     const duplicate = existing.find(
@@ -385,7 +391,8 @@ async function markDuplicates(extracted) {
           bet.odds != null &&
           row.bookmaker.toLowerCase() === String(bet.bookmaker).toLowerCase() &&
           Math.abs(Number(row.stake) - Number(bet.stake)) < 0.005 &&
-          Math.abs(Number(row.odds) - Number(bet.odds)) < 0.015)
+          Math.abs(Number(row.odds) - Number(bet.odds)) < 0.015 &&
+          !farApart(bet, row))
     );
     return { ...bet, duplicateOf: duplicate?.id || null };
   });
@@ -432,11 +439,14 @@ app.post('/api/bets/import-screenshot', async (req, res) => {
 
 // Pagina-import vanuit de browserextensie (extension/): de extensie stuurt de
 // paginatekst + een screenshot van het zichtbare deel hierheen en opent daarna
-// de app met ?import=<id>. De app laat het uitlezen pas dan doen, zodat je de
-// voortgang en de preview in de gewone import-modal ziet. Alleen in het
-// geheugen en kortlevend: het is een overdracht, geen opslag.
+// de app met ?import=<id>. Het uitlezen begint meteen bij binnenkomst, zodat het
+// al loopt terwijl de app nog laadt; de import-modal haalt de uitkomst op.
+// Alleen in het geheugen en kortlevend: het is een overdracht, geen opslag.
 const PAGE_IMPORT_TTL_MS = 30 * 60 * 1000;
 const pageImports = new Map();
+// Verder terug kijkt de import standaard niet: oude historie is er óf al in gezet
+// óf bewust niet. In de modal kun je de grens voor één import loslaten.
+const IMPORT_MAX_AGE_DAYS = 7;
 
 function prunePageImports() {
   const cutoff = Date.now() - PAGE_IMPORT_TTL_MS;
@@ -461,13 +471,16 @@ app.post('/api/page-imports', (req, res) => {
   if (!hasText && !hasScreenshot) return res.status(400).json({ error: 'Geen paginatekst of screenshot meegegeven' });
   prunePageImports();
   const id = randomUUID();
-  pageImports.set(id, {
+  const entry = {
     createdAt: Date.now(),
     url: typeof url === 'string' ? url : null,
     title: typeof title === 'string' ? title : null,
     text: hasText ? text : null,
     screenshot: hasScreenshot ? { mediaType: screenshot.mediaType, data: screenshot.data } : null,
-  });
+    reads: new Map(),
+  };
+  pageImports.set(id, entry);
+  readPage(entry).catch(() => {}); // fout komt terug bij /extract, dat dan opnieuw probeert
   res.status(201).json({ id });
 });
 
@@ -476,37 +489,73 @@ app.post('/api/page-imports', (req, res) => {
 // Met { method: 'screenshot' } forceer je het screenshot.
 const MIN_USEFUL_TEXT = 40;
 
+async function runPageRead(entry, { forceScreenshot, since }) {
+  const known = await knownBetLines(bookmakerFromUrl(entry.url));
+  let method = null;
+  let result = { bets: [], skippedKnown: 0, skippedOld: 0 };
+  if (!forceScreenshot && entry.text && entry.text.trim().length >= MIN_USEFUL_TEXT) {
+    result = await extractBetsFromText(entry.text, { url: entry.url, title: entry.title, known, since });
+    method = 'text';
+  }
+  // Alleen terugvallen als de tekst echt niets opleverde - niet als alles
+  // al bekend of te oud was en dus terecht is overgeslagen.
+  if (result.bets.length === 0 && result.skippedKnown === 0 && result.skippedOld === 0 && entry.screenshot) {
+    result = await extractBetsFromImages([entry.screenshot], { known, since });
+    method = method ? 'screenshot-fallback' : 'screenshot';
+  }
+  return { ...result, method };
+}
+
+// Elke variant (tekst/screenshot, met/zonder datumgrens) wordt per import één
+// keer uitgelezen; wie er daarna om vraagt, krijgt dezelfde (lopende) uitkomst.
+// Een mislukte poging onthouden we niet, zodat opnieuw proberen kan.
+function readPage(entry, { forceScreenshot = false, allDates = false } = {}) {
+  const key = `${forceScreenshot}|${allDates}`;
+  if (!entry.reads.has(key)) {
+    const since = allDates ? null : amsterdamDate(Date.now() - IMPORT_MAX_AGE_DAYS * 24 * 60 * 60 * 1000);
+    const read = runPageRead(entry, { forceScreenshot, since }).then((result) => ({ ...result, since }));
+    entry.reads.set(key, read);
+    read.catch(() => entry.reads.delete(key));
+  }
+  return entry.reads.get(key);
+}
+
+// Vangnet achter de instructie aan het model. Zonder zichtbare plaatsingsdatum
+// telt de laatste aftrap: is die al voorbij de grens, dan de bet zeker ook.
+function placedBefore(bet, since) {
+  const day = (value) => String(value || '').match(/^\d{4}-\d{2}-\d{2}/)?.[0] || null;
+  if (!since) return false;
+  const placed = day(bet.placedAt);
+  if (placed) return placed < since;
+  const kickoffs = (bet.legs || []).map((leg) => day(leg.kickoffAt));
+  return kickoffs.length > 0 && kickoffs.every((kickoff) => kickoff && kickoff < since);
+}
+
 app.post('/api/page-imports/:id/extract', async (req, res) => {
   prunePageImports();
   const entry = pageImports.get(req.params.id);
   if (!entry) return res.status(404).json({ error: 'Import niet (meer) gevonden - klik nogmaals op de extensie' });
   try {
-    const forceScreenshot = req.body?.method === 'screenshot';
+    const result = await readPage(entry, {
+      forceScreenshot: req.body?.method === 'screenshot',
+      allDates: req.body?.allDates === true,
+    });
     const hostBookmaker = bookmakerFromUrl(entry.url);
-    const known = await knownBetLines(hostBookmaker);
-    let method = null;
-    let result = { bets: [], skippedKnown: 0 };
-    if (!forceScreenshot && entry.text && entry.text.trim().length >= MIN_USEFUL_TEXT) {
-      result = await extractBetsFromText(entry.text, { url: entry.url, title: entry.title, known });
-      method = 'text';
-    }
-    // Alleen terugvallen als de tekst echt niets opleverde - niet als alles
-    // al bekend was en dus terecht is overgeslagen.
-    if (result.bets.length === 0 && result.skippedKnown === 0 && entry.screenshot) {
-      result = await extractBetsFromImages([entry.screenshot], { known });
-      method = method ? 'screenshot-fallback' : 'screenshot';
-    }
     const withBookmaker = result.bets.map((bet) => {
       const named = BOOKMAKERS.find((name) => name.toLowerCase() === String(bet.bookmaker || '').toLowerCase());
       return { ...bet, bookmaker: named || hostBookmaker || bet.bookmaker };
     });
-    // Wat het model toch nog teruggeeft maar al bestaat, laten we hier weg.
-    const marked = await markDuplicates(withBookmaker);
+    // Wat het model toch nog teruggeeft maar al bestaat of te oud is, laten we
+    // hier weg.
+    const recent = withBookmaker.filter((bet) => !placedBefore(bet, result.since));
+    const marked = await markDuplicates(recent);
     const fresh = marked.filter((bet) => !bet.duplicateOf);
     res.json({
       bets: fresh,
       skippedKnown: result.skippedKnown + (marked.length - fresh.length),
-      method,
+      skippedOld: result.skippedOld + (withBookmaker.length - recent.length),
+      maxAgeDays: IMPORT_MAX_AGE_DAYS,
+      method: result.method,
       url: entry.url,
       title: entry.title,
       hasScreenshot: Boolean(entry.screenshot),

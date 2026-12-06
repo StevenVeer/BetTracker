@@ -17,6 +17,11 @@ const API_URL = 'https://api.anthropic.com/v1/messages';
 const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5';
 const ALLOWED_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
+// Kalenderdatum (YYYY-MM-DD) in Nederland; de container zelf draait in UTC.
+export function amsterdamDate(time = Date.now()) {
+  return new Date(time).toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' });
+}
+
 const EXTRACT_TOOL = {
   name: 'register_bets',
   description: 'Registreer alle weddenschappen (bet slips) die op de screenshots of in de paginatekst staan.',
@@ -70,24 +75,29 @@ const EXTRACT_TOOL = {
         },
       },
       skippedKnown: { type: 'integer', description: 'Aantal bets op de pagina dat is overgeslagen omdat het al in de lijst met bekende bets stond.' },
+      skippedOld: { type: 'integer', description: 'Aantal bets op de pagina dat is overgeslagen omdat het te oud is. Alleen als er een datumgrens is meegegeven.' },
     },
     required: ['bets'],
   },
 };
 
-const SYSTEM_PROMPT = `Je leest screenshots of de platte tekst van een pagina met weddenschappen bij (Nederlandse) bookmakers en zet ze om naar gestructureerde data.
+// Een functie en geen constante: de api-container draait dagen door, en met een
+// datum van het opstartmoment klopt "vandaag"/"gisteren" op een pagina niet meer.
+const systemPrompt = () => `Je leest screenshots of de platte tekst van een pagina met weddenschappen bij (Nederlandse) bookmakers en zet ze om naar gestructureerde data.
 - Elke bet slip is één bet; een combi heeft meerdere legs, een single precies één.
 - Een coupon/ticket met meerdere losse singles (elke selectie een eigen inzet en eigen uitbetaling, geen gecombineerde odd) is GEEN combi: registreer elke single als een aparte bet met één leg, eigen inzet, eigen odds en eigen payout. Ze mogen hetzelfde couponId hebben.
 - Verzin niets: als een waarde niet zichtbaar is, geef je null. Gok geen bookmaker.
 - Staat dezelfde bet op meerdere screenshots (overlap), registreer hem dan één keer.
 - Paginatekst bevat ook menu's, promoties, wedstrijdaanbod en odds die niet gespeeld zijn: registreer alleen geplaatste bets (met een inzet), geen losse odds uit het aanbod of een lege betslip.
-- Bet builder / meerdere selecties op dezelfde wedstrijd met alleen een gezamenlijke odd: maak daar één leg van met de gezamenlijke odd als odds, en zet ELK los onderdeel (markt + keuze) apart in parts, ook als de slip ze onder één kopje "Bet builder" toont. Zet in selection de onderdelen samengevoegd met " + " (bv. "Beide teams scoren: Ja + Meer dan 2.5 doelpunten"), nooit alleen het woord "Bet builder". Zijn de losse onderdelen niet zichtbaar (ingeklapt), geef dan parts null en selection een lege string. Ook binnen een combi is een bet builder één leg. Dit geldt ook als er geen kopje "Bet builder" staat: selecties op dezelfde wedstrijd onder elkaar zonder eigen odds per selectie zijn samen één leg, geen losse legs.
+- Bet builder / meerdere selecties op dezelfde wedstrijd met alleen een gezamenlijke odd: maak daar één leg van met de gezamenlijke odd als odds, en zet ELK los onderdeel (markt + keuze) apart in parts, ook als de slip ze onder één kopje "Bet builder" toont. Geef selection dan als lege string (die wordt uit parts opgebouwd), nooit het woord "Bet builder". Zijn de losse onderdelen niet zichtbaar (ingeklapt), geef dan parts null en selection een lege string. Ook binnen een combi is een bet builder één leg. Dit geldt ook als er geen kopje "Bet builder" staat: selecties op dezelfde wedstrijd onder elkaar zonder eigen odds per selectie zijn samen één leg, geen losse legs.
 - Ontbreekt in een combi precies één leg-odd en is er geen boost, leid die dan af als totale odds gedeeld door het product van de andere legs (2 decimalen) en zet dat in note. Bij een boost (totaal hoger dan het product) of als meer odds ontbreken: laat ze null.
 - Krijg je een lijst met bekende bets, sla die dan over: registreer ze niet (ook niet als de status inmiddels veranderd is) en tel ze in skippedKnown. Een bet is bekend als het coupon-nummer overeenkomt, of anders inzet + totale odds + wedstrijden.
 - Geef elke selectie (en bij een bet builder elk onderdeel) een category. Let op het verschil tussen doelpunten van de hele wedstrijd (over_under) en van één team (team_totals), en tussen een speler die scoort (speler_scoort) en schoten van een speler (speler_schoten). Twijfel je, kies dan anders.
 - Vul payout altijd in zodra er een uitbetaal-/te-winnen-bedrag zichtbaar is, ook bij een bet die nog open staat.
 - Lees bedragen en odds exact over (decimale odds, punt als scheidingsteken).
-- De huidige datum is ${new Date().toISOString().slice(0, 10)}; gebruik die om een jaar af te leiden als alleen dag/maand zichtbaar is.
+- De huidige datum is ${amsterdamDate()}; gebruik die voor "vandaag"/"gisteren" en om een jaar af te leiden als alleen dag/maand zichtbaar is. Een plaatsingsdatum ligt nooit in de toekomst.
+- Krijg je een datumgrens, sla dan elke bet over die zichtbaar vóór die datum is geplaatst (ook als hij nog open staat): registreer hem niet en tel hem in skippedOld. Is geen plaatsingsdatum zichtbaar, registreer de bet dan gewoon.
+- Laat velden die null zouden zijn helemaal weg; dat scheelt wachttijd.
 Roep altijd de tool register_bets aan.`;
 
 function inputError(message) {
@@ -101,7 +111,15 @@ function knownBlock(known) {
   return [{ type: 'text', text: `Bekende bets (staan al in de tracker, overslaan):\n${known.join('\n')}` }];
 }
 
-export async function extractBetsFromImages(images, { known } = {}) {
+// since: datumgrens (YYYY-MM-DD); bets die daarvoor geplaatst zijn slaat het
+// model over, zodat het bij een lange historiepagina veel minder hoeft te
+// schrijven - en dat schrijven is vrijwel alle wachttijd.
+function sinceBlock(since) {
+  if (!since) return [];
+  return [{ type: 'text', text: `Datumgrens: registreer alleen bets die op of na ${since} geplaatst zijn.` }];
+}
+
+export async function extractBetsFromImages(images, { known, since } = {}) {
   if (!Array.isArray(images) || images.length === 0) throw inputError('Geen afbeeldingen meegegeven');
 
   const content = [];
@@ -110,7 +128,7 @@ export async function extractBetsFromImages(images, { known } = {}) {
     if (!mediaType || typeof image.data !== 'string') throw inputError('Ongeldige afbeelding (alleen jpeg/png/webp/gif)');
     content.push({ type: 'image', source: { type: 'base64', media_type: mediaType, data: image.data } });
   }
-  content.push(...knownBlock(known), { type: 'text', text: 'Haal alle bets uit deze screenshot(s).' });
+  content.push(...knownBlock(known), ...sinceBlock(since), { type: 'text', text: 'Haal alle bets uit deze screenshot(s).' });
   return runExtraction(content);
 }
 
@@ -119,18 +137,28 @@ export async function extractBetsFromImages(images, { known } = {}) {
 // pagina's (oneindig scrollende historie) kappen we af.
 const MAX_PAGE_TEXT = 60000;
 
-export async function extractBetsFromText(text, { url, title, known } = {}) {
+// innerText zit vol lege regels en inspringing; weg ermee vóór het afkappen.
+function compactText(text) {
+  return text
+    .split('\n')
+    .map((line) => line.replace(/[\s\u200b]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+export async function extractBetsFromText(text, { url, title, known, since } = {}) {
   if (typeof text !== 'string' || !text.trim()) throw inputError('Geen paginatekst meegegeven');
   const header = [url && `URL: ${url}`, title && `Titel: ${title}`].filter(Boolean).join('\n');
   const content = [
     ...knownBlock(known),
+    ...sinceBlock(since),
     {
       type: 'text',
       text: `Haal alle geplaatste bets uit deze tekst van een bookmakerpagina.
 ${header}
 
 <pagina>
-${text.slice(0, MAX_PAGE_TEXT)}
+${compactText(text).slice(0, MAX_PAGE_TEXT)}
 </pagina>`,
     },
   ];
@@ -171,10 +199,18 @@ function splitMultipleSingles(bet) {
   }));
 }
 
+// Bij een bet builder laat het model selection leeg; die volgt uit de parts.
+function fillSelection(leg) {
+  if (String(leg?.selection || '').trim() || !Array.isArray(leg?.parts)) return leg || {};
+  const selection = leg.parts.map((p) => [p?.market, p?.pick].filter(Boolean).join(': ')).filter(Boolean).join(' + ');
+  return { ...leg, selection };
+}
+
 async function runExtraction(content) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw Object.assign(new Error('ANTHROPIC_API_KEY ontbreekt op de server'), { status: 503 });
 
+  const startedAt = Date.now();
   const response = await fetch(API_URL, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
@@ -182,7 +218,7 @@ async function runExtraction(content) {
       model: MODEL,
       // Een pagina met bet-historie kan tientallen slips bevatten.
       max_tokens: 16000,
-      system: SYSTEM_PROMPT,
+      system: systemPrompt(),
       tools: [EXTRACT_TOOL],
       tool_choice: { type: 'tool', name: EXTRACT_TOOL.name },
       messages: [{ role: 'user', content }],
@@ -193,6 +229,9 @@ async function runExtraction(content) {
     const detail = data?.error?.message || `status ${response.status}`;
     throw Object.assign(new Error(`Anthropic API: ${detail}`), { status: 502 });
   }
+  console.log(
+    `Import uitgelezen in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${data?.model}, ${data?.usage?.input_tokens} tokens in, ${data?.usage?.output_tokens} uit, stop: ${data?.stop_reason})`
+  );
   const toolUse = data?.content?.find((block) => block.type === 'tool_use');
   // Het model levert `bets` soms als JSON-tekst i.p.v. als echte array (en
   // soms zelfs met de {bets: [...]} wrapper erbij); dat vangen we hier op.
@@ -212,7 +251,7 @@ async function runExtraction(content) {
     ...bet,
     legs: Array.isArray(bet?.legs)
       ? bet.legs.map((leg) => {
-          const out = applyEarlyPayout(leg || {});
+          const out = applyEarlyPayout(fillSelection(leg));
           // Onbekende categorie (model wijkt af van de enum) = automatisch afleiden.
           return {
             ...out,
@@ -222,5 +261,5 @@ async function runExtraction(content) {
         })
       : bet?.legs,
   }));
-  return { bets: cleaned, skippedKnown: Number(toolUse?.input?.skippedKnown) || 0 };
+  return { bets: cleaned, skippedKnown: Number(toolUse?.input?.skippedKnown) || 0, skippedOld: Number(toolUse?.input?.skippedOld) || 0 };
 }

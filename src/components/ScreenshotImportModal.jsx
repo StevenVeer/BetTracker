@@ -273,16 +273,25 @@ export default function ScreenshotImportModal({ onClose, onCreated, pageImportId
     api.getBookmakers().then(setBookmakers).catch(() => {});
   }, []);
 
-  async function readPageImport(method) {
+  const [allDates, setAllDates] = useState(false);
+
+  async function readPageImport({ method, allDates = false } = {}) {
     setReading(true);
     setError(null);
     setDrafts(null);
+    setAllDates(allDates);
     try {
-      const [result, list] = await Promise.all([api.extractPageImport(pageImportId, method), api.getBookmakers()]);
+      const [result, list] = await Promise.all([api.extractPageImport(pageImportId, { method, allDates }), api.getBookmakers()]);
       setBookmakers(list);
       setPageImport(result);
       if (result.bets.length === 0) {
-        setError(result.skippedKnown > 0 ? 'Geen nieuwe bets: alles op deze pagina staat er al in.' : 'Geen bets gevonden op deze pagina.');
+        setError(
+          result.skippedOld > 0
+            ? `Geen nieuwe bets van de laatste ${result.maxAgeDays} dagen op deze pagina.`
+            : result.skippedKnown > 0
+              ? 'Geen nieuwe bets: alles op deze pagina staat er al in.'
+              : 'Geen bets gevonden op deze pagina.'
+        );
       }
       setDrafts(result.bets.map((bet) => toDraft(bet, list)));
     } catch (err) {
@@ -467,7 +476,14 @@ export default function ScreenshotImportModal({ onClose, onCreated, pageImportId
                 {hostOf(pageImport.url) ? ` van ${hostOf(pageImport.url)}` : ''}.
                 {pageImport.skippedKnown > 0 &&
                   ` ${pageImport.skippedKnown} bet${pageImport.skippedKnown === 1 ? '' : 's'} stond${pageImport.skippedKnown === 1 ? '' : 'en'} er al in en ${pageImport.skippedKnown === 1 ? 'is' : 'zijn'} overgeslagen.`}
+                {pageImport.skippedOld > 0 &&
+                  ` ${pageImport.skippedOld} bet${pageImport.skippedOld === 1 ? '' : 's'} ouder dan ${pageImport.maxAgeDays} dagen overgeslagen.`}
               </p>
+            )}
+            {pageImport?.skippedOld > 0 && !allDates && (
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => readPageImport({ method: pageImport.method === 'screenshot' ? 'screenshot' : undefined, allDates: true })} disabled={reading || saving}>
+                Ook oudere bets uitlezen
+              </button>
             )}
             {pageImport?.screenshot && (
               <div className="import-thumbs">
@@ -657,7 +673,7 @@ export default function ScreenshotImportModal({ onClose, onCreated, pageImportId
               {pageImportId ? (
                 pageImport?.method === 'text' &&
                 pageImport.hasScreenshot && (
-                  <button type="button" className="btn btn-ghost" onClick={() => readPageImport('screenshot')} disabled={saving || reading}>
+                  <button type="button" className="btn btn-ghost" onClick={() => readPageImport({ method: 'screenshot', allDates })} disabled={saving || reading}>
                     Via screenshot uitlezen
                   </button>
                 )
