@@ -3,13 +3,15 @@ import { api } from '../api.js';
 
 const EUROPEAN_COUNTRIES = new Set([
   'England', 'Spain', 'Germany', 'Italy', 'France', 'Netherlands',
-  'Portugal', 'Belgium', 'Scotland', 'Switzerland', 'Sweden', 'Norway', 'Turkey', 'Europe',
+  'Portugal', 'Belgium', 'Scotland', 'Switzerland', 'Sweden', 'Norway', 'Turkey',
+  'Greece', 'Denmark', 'Austria', 'Europe',
 ]);
 
 const COUNTRY_CODES = {
   England: 'EN', Spain: 'ES', Germany: 'DE', Italy: 'IT', France: 'FR',
   Netherlands: 'NL', Portugal: 'PT', Belgium: 'BE', Scotland: 'SC', Switzerland: 'CH',
   Sweden: 'SE', Norway: 'NO', Turkey: 'TR', USA: 'US', 'Saudi Arabia': 'SA',
+  Greece: 'GR', Denmark: 'DK', Austria: 'AT', Brazil: 'BR', Argentina: 'AR',
 };
 
 function countryLabel(country) {
