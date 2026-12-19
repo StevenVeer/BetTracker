@@ -14,8 +14,16 @@ const COUNTRY_CODES = {
   Greece: 'GR', Denmark: 'DK', Austria: 'AT', Brazil: 'BR', Argentina: 'AR',
 };
 
+// Toernooien zonder land: 'Europe' = UEFA-toernooien (Conference League,
+// Nations League, EK, ...), 'South America' = CONMEBOL-clubtoernooien.
+const COUNTRY_GROUP_LABELS = {
+  International: 'Internationale toernooien',
+  Europe: 'UEFA',
+  'South America': 'CONMEBOL',
+};
+
 function countryLabel(country) {
-  return country === 'International' ? 'Internationale toernooien' : country;
+  return COUNTRY_GROUP_LABELS[country] || country;
 }
 
 function groupByCountry(otherLeagues) {
