@@ -51,7 +51,9 @@ const ESPN_LEAGUE_IDS = {
   soccer_france_ligue_two: '3926',
   soccer_spain_segunda_division: '3921',
   soccer_spain_copa_del_rey: '3951',
-  soccer_switzerland_superleague: '3944',
+  // soccer_switzerland_superleague ('3944') bewust niet: ESPN is blijven
+  // hangen op seizoen 2025-26 en levert geen Zwitserse wedstrijden meer
+  // (ook niet via sui.1). Blijft wel in de dropdown via de Odds API.
   soccer_belgium_first_div: '3901',
   soccer_turkey_super_league: '3946',
   soccer_sweden_allsvenskan: '3945',
@@ -66,6 +68,24 @@ const ESPN_LEAGUE_IDS = {
   soccer_concacaf_gold_cup: '4004',
   soccer_concacaf_gold_cup_qual: '19778',
   soccer_concacaf_nations_league: '19267',
+  soccer_england_league1: '3915',
+  soccer_england_league2: '3916',
+  soccer_england_wsl: '8097',
+  soccer_netherlands_knvb_beker: '3957',
+  soccer_greece_super_league: '3955',
+  soccer_denmark_superliga: '3913',
+  soccer_austria_bundesliga: '3907',
+  soccer_brazil_campeonato: '630',
+  soccer_brazil_serie_b: '4007',
+  soccer_argentina_primera_division: '745',
+  soccer_colombia_primera_a: '650',
+  soccer_paraguay_primera_division: '3934',
+  soccer_conmebol_copa_libertadores: '783',
+  soccer_conmebol_copa_sudamericana: '5454',
+  soccer_caf_champions_league: '2391',
+  soccer_fifa_intercontinental_cup: '22902',
+  soccer_international_friendlies: '3922',
+  soccer_gulf_cup: '23107',
 };
 
 // ESPN-ID -> { index, name } - index bepaalt de volgorde (dezelfde tier-

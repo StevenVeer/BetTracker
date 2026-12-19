@@ -45,4 +45,27 @@ export const LEAGUES = [
   { key: 'soccer_concacaf_gold_cup', name: 'Gold Cup', country: 'International', tier: 'other' },
   { key: 'soccer_concacaf_gold_cup_qual', name: 'Gold Cup kwalificatie', country: 'International', tier: 'other', liveOnly: true },
   { key: 'soccer_concacaf_nations_league', name: 'CONCACAF Nations League', country: 'International', tier: 'other', liveOnly: true },
+
+  // Toegevoegd na een analyse van ongekoppelde (handmatige) legs: competities
+  // die wel in de ESPN-"all"-feed zitten maar ontbraken. liveOnly, zodat de
+  // dropdown er geen extra Odds API-calls per dag voor doet; ze dienen voor
+  // het live-overzicht en de koppelsuggesties.
+  { key: 'soccer_england_league1', name: 'League One', country: 'England', tier: 'other', liveOnly: true },
+  { key: 'soccer_england_league2', name: 'League Two', country: 'England', tier: 'other', liveOnly: true },
+  { key: 'soccer_england_wsl', name: "Women's Super League", country: 'England', tier: 'other', liveOnly: true },
+  { key: 'soccer_netherlands_knvb_beker', name: 'KNVB Beker', country: 'Netherlands', tier: 'other', liveOnly: true },
+  { key: 'soccer_greece_super_league', name: 'Super League Griekenland', country: 'Greece', tier: 'other', liveOnly: true },
+  { key: 'soccer_denmark_superliga', name: 'Superliga', country: 'Denmark', tier: 'other', liveOnly: true },
+  { key: 'soccer_austria_bundesliga', name: 'Oostenrijkse Bundesliga', country: 'Austria', tier: 'other', liveOnly: true },
+  { key: 'soccer_brazil_campeonato', name: 'Brasileirão Série A', country: 'Brazil', tier: 'other', liveOnly: true },
+  { key: 'soccer_brazil_serie_b', name: 'Brasileirão Série B', country: 'Brazil', tier: 'other', liveOnly: true },
+  { key: 'soccer_argentina_primera_division', name: 'Liga Profesional', country: 'Argentina', tier: 'other', liveOnly: true },
+  { key: 'soccer_colombia_primera_a', name: 'Primera A', country: 'Colombia', tier: 'other', liveOnly: true },
+  { key: 'soccer_paraguay_primera_division', name: 'Primera División', country: 'Paraguay', tier: 'other', liveOnly: true },
+  { key: 'soccer_conmebol_copa_libertadores', name: 'Copa Libertadores', country: 'International', tier: 'other', liveOnly: true },
+  { key: 'soccer_conmebol_copa_sudamericana', name: 'Copa Sudamericana', country: 'International', tier: 'other', liveOnly: true },
+  { key: 'soccer_caf_champions_league', name: 'CAF Champions League', country: 'International', tier: 'other', liveOnly: true },
+  { key: 'soccer_fifa_intercontinental_cup', name: 'FIFA Intercontinental Cup', country: 'International', tier: 'other', liveOnly: true },
+  { key: 'soccer_international_friendlies', name: 'Interlands (vriendschappelijk)', country: 'International', tier: 'other', liveOnly: true },
+  { key: 'soccer_gulf_cup', name: 'Golfcup', country: 'International', tier: 'other', liveOnly: true },
 ];

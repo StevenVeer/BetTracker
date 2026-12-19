@@ -14,13 +14,28 @@ const ALIAS_WORDS = {
   inter: 'internazionale',
   lyonnes: 'lyonnais', // ESPN noemt de Lyon-vrouwen "OL Lyonnes"
   saints: 'southampton',
+  // Lokale/Nederlandse schrijfwijze (bookmaker-screenshot) -> ESPN's Engelse.
+  koln: 'cologne',
+  munchen: 'munich',
+  wien: 'vienna',
+  athene: 'athens',
+  kopenhagen: 'kobenhavn',
+  copenhagen: 'kobenhavn',
+  lucerne: 'luzern',
+  hamkam: 'hamarkameratene',
+  mineiro: 'mg', // ESPN: "Atlético-MG"
 };
+
+// Letters die NFD niet ontleedt (Bodø, København, Gießen, Łódź): anders
+// vallen ze weg als "niet-letter" en breekt het woord in tweeën.
+const UNDECOMPOSABLE = { ø: 'o', æ: 'ae', ß: 'ss', ł: 'l', đ: 'd' };
 
 const DIACRITICS_REGEX = new RegExp('[̀-ͯ]', 'g');
 
 function normalizeTeamName(name) {
   const cleaned = (name || '')
     .toLowerCase()
+    .replace(/[øæßłđ]/g, (ch) => UNDECOMPOSABLE[ch])
     .normalize('NFD')
     .replace(DIACRITICS_REGEX, '')
     .replace(/\b(fc|cf|afc|sc|ac|cd|the)\b/g, ' ')
@@ -65,7 +80,7 @@ const EXTRA_COUNTRY_NAMES = {
   CZ: ['Czech Republic'],
   CD: ['Congo DR', 'DR Congo'],
   CG: ['Congo'],
-  US: ['USA'],
+  US: ['USA', 'VS'],
   KR: ['Korea Republic'],
   KP: ['Korea DPR'],
   CI: ['Ivory Coast'],
